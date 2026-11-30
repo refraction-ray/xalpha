@@ -1,2 +1,3 @@
 include xalpha/caldate.csv
 include xalpha/holiday.json
+include xalpha/investing_ids.json

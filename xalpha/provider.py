@@ -15,6 +15,7 @@ try:
 except ImportError:
     jq_source = False
 
+from xalpha.cons import xalpha_home
 from xalpha.exceptions import DataSourceNotFound
 
 thismodule = sys.modules[__name__]
@@ -52,7 +53,7 @@ def set_jq_data(user=None, pswd=None, persistent=False, debug=False):
     :param user: str。聚宽用户注册手机号。
     :param pswd: str。聚宽用户密码。
     :param persistent: Optional[bool]. Default False. 如果是 True，则意味着聚宽用户名和密码将进行本地存储，
-            以后再使用 xalpha 则无须在输入密码调用该函数。请注意，如果这样做，你的聚宽账户和密码将保存在你的本地电脑，
+            以后再使用 xalpha 则无须在输入密码调用该函数（存于 ``~/.xalpha/jq_auth.txt``，可用环境变量 XALPHA_HOME 指定目录）。请注意，如果这样做，你的聚宽账户和密码将保存在你的本地电脑，
             仅有简单编码，无加密保护。请谨慎权衡本地保存的使用便利性和聚宽账户的安全性。
             （如果你能保证使用 xalpha 的电脑不被黑，那么就没啥其他安全问题）
     :param debug: Optional[bool]. Default False, if True, 那么不去真实验证聚宽数据源，而直接视为注册，用于测试或者直接在聚宽研究环境运行时。
@@ -65,12 +66,14 @@ def set_jq_data(user=None, pswd=None, persistent=False, debug=False):
     if not jq_source:
         print("You have not installed jqdatasdk package")
         return False
-    xadir = os.path.dirname(os.path.abspath(__file__))
-    authpath = os.path.join(xadir, "jq_auth.txt")
+    authpath = os.path.join(xalpha_home, "jq_auth.txt")
+    # 旧版本存于包目录下
+    legacypath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jq_auth.txt")
 
     if not user or not pswd:
-        if os.path.exists(authpath):
-            with open(authpath, "r") as f:
+        readpath = authpath if os.path.exists(authpath) else legacypath
+        if os.path.exists(readpath):
+            with open(readpath, "r") as f:
                 user, pswd = f.readlines()
                 user = b64decode_s(user.strip())
                 pswd = b64decode_s(pswd.strip())
@@ -83,7 +86,10 @@ def set_jq_data(user=None, pswd=None, persistent=False, debug=False):
     if persistent:
         user = b64encode_s(user)
         pswd = b64encode_s(pswd)
-        with open(authpath, "w") as f:
+        os.makedirs(xalpha_home, exist_ok=True)
+        with open(
+            os.open(authpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"
+        ) as f:
             f.writelines([user + "\n" + pswd])
     return True
 

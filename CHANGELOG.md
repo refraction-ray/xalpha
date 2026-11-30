@@ -10,7 +10,11 @@
 
 - 更新 2027 A 股交易日历
 
-- 修复英为财情数据源：网页与 app 接口被 Cloudflare 按 TLS 指纹拦截（403），新增可选依赖 `curl_cffi`（`pip install "xalpha[browser]"`）模拟浏览器指纹访问；日线改用 `api.investing.com` JSON 接口，实时改为解析页面内嵌数据（被限流时回退 app 接口），小时线改用新图表接口，`get_investing_id` 优先查内置对照表
+- 修复英为财情数据源：网页与 app 接口被 Cloudflare 按 TLS 指纹拦截（403），新增可选依赖 `curl_cffi`（`pip install "xalpha[browser]"`）模拟浏览器指纹访问；日线改用 `api.investing.com` JSON 接口，实时改为解析页面内嵌数据（被限流时回退 app 接口），小时线改用新图表接口，`get_investing_id` 优先查随包的对照表，新查到的 id 存入用户目录 `~/.xalpha`（可用环境变量 `XALPHA_HOME` 指定）避免重复请求被限流
+
+- `xa.set_backend(backend="csv")` 不指定 `path` 时默认缓存到 `~/.xalpha/cache`
+
+- `set_jq_data(persistent=True)` 保存的聚宽账户改存于 `~/.xalpha/jq_auth.txt`，不再因升级 xalpha 丢失；旧版存于包目录的文件仍可读取
 
 - 修复彭博数据源（同样需要 `curl_cffi`），已停更标的返回空表而非报错；标普官网数据源改用 `curl_cffi` 并修复空列导致全表被丢弃的问题，但该站短时间多次请求后仍会封禁 IP
 

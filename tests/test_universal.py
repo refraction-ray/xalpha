@@ -1,3 +1,4 @@
+import json
 import os
 import time
 import pytest
@@ -62,6 +63,48 @@ def test_get_investing():
     df = xa.get_daily(code="/currencies/usd-cny", end="20200307", prev=20)
     assert round(df.iloc[-1]["close"], 4) == 6.9321
     df.v_kline(ucolor="#ffffff", ucolorborder="#ef232a")
+
+
+def test_set_backend_default_csv_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(xa.universal, "xalpha_home", str(tmp_path))
+    try:
+        xa.set_backend(backend="csv", prefix="pytest-")
+        assert xa.universal.ioconf["path"] == str(tmp_path / "cache")
+        assert os.path.isdir(xa.universal.ioconf["path"])
+        xa.set_backend(backend="csv", path=str(tmp_path), prefix="pytest-")
+        assert xa.universal.ioconf["path"] == str(tmp_path)
+    finally:
+        xa.set_backend(backend="memory", prefix="pytest-")
+
+
+def test_investing_ids_file(tmp_path, monkeypatch):
+    xu = xa.universal
+    upath = str(tmp_path / "sub" / "investing_ids.json")
+    monkeypatch.setattr(xu, "investing_ids_path", upath)
+    monkeypatch.setattr(xu, "investing_ids", xu._load_investing_ids())
+    assert xu.get_investing_id("/indices/germany-30/") == "172"
+    monkeypatch.setattr(
+        xu, "get_investing_state", lambda suburl: {"instrumentId": "12345"}
+    )
+    assert xu.get_investing_id("indices/new-one") == "12345"
+    with open(upath) as f:
+        assert json.load(f) == {"indices/new-one": 12345}
+    # user file overrides bundled default
+    with open(upath, "w") as f:
+        json.dump({"indices/germany-30": 999}, f)
+    assert xu._load_investing_ids()["indices/germany-30"] == 999
+    # corrupted user file is ignored and rewritten on next save
+    with open(upath, "w") as f:
+        f.write("{")
+    assert xu._load_investing_ids()["indices/germany-30"] == 172
+    xu._save_investing_id("indices/another", 1)
+    with open(upath) as f:
+        assert json.load(f) == {"indices/another": 1}
+    # merge back into bundled table
+    bundled = tmp_path / "bundled.json"
+    bundled.write_text('{"indices/another": 2, "indices/x": 3}')
+    assert xa.misc.update_investing_ids(str(bundled), upath) == {"indices/another": 1}
+    assert json.loads(bundled.read_text()) == {"indices/another": 1, "indices/x": 3}
 
 
 @pytest.mark.local
@@ -302,3 +345,16 @@ def test_ttjj_oversea_daily():
 def test_get_futu_retired():
     with pytest.raises(xa.exceptions.ParserFailure):
         xa.get_daily("fu-03690.HK", start="2021-01-01")
+
+
+def test_jq_auth_in_xalpha_home(tmp_path, monkeypatch):
+    pv = xa.provider
+    monkeypatch.setattr(pv, "xalpha_home", str(tmp_path / "xh"))
+    monkeypatch.setattr(pv, "jq_source", True)
+    monkeypatch.setattr(pv, "jq_auth", getattr(pv, "jq_auth", False), raising=False)
+    calls = []
+    monkeypatch.setattr(pv, "auth", lambda u, p: calls.append((u, p)), raising=False)
+    assert pv.set_jq_data("user", "pswd", persistent=True)
+    assert (tmp_path / "xh" / "jq_auth.txt").exists()
+    assert pv.set_jq_data()
+    assert calls == [("user", "pswd"), ("user", "pswd")]

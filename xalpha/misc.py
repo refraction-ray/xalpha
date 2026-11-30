@@ -4,6 +4,7 @@ modules for misc crawler without unfied API
 """
 
 import datetime as dt
+import json
 import logging
 import re
 from functools import lru_cache
@@ -23,7 +24,7 @@ from xalpha.cons import (
     holidays,
     _float,
 )
-from xalpha.universal import lru_cache_time
+from xalpha.universal import lru_cache_time, investing_ids_path
 from xalpha.exceptions import ParserFailure
 
 # 该模块只是保存其他一些爬虫的函数，其接口很不稳定，不提供文档和测试，且随时增删，慎用！
@@ -255,6 +256,27 @@ def update_caldate(path, year, path_out=None):
     if path_out is None:
         path_out = path
     tcal.to_csv(path_out, index=False)
+
+
+def update_investing_ids(path, user_path=None):
+    """
+    Merge investing url->id pairs found by users (``~/.xalpha/investing_ids.json`` by default)
+    into the bundled ``xalpha/investing_ids.json`` before release
+
+    :return: dict, newly added or changed pairs
+    """
+    if user_path is None:
+        user_path = investing_ids_path
+    with open(path, "r") as f:
+        ids = json.load(f)
+    with open(user_path, "r") as f:
+        uids = json.load(f)
+    diff = {k: v for k, v in uids.items() if ids.get(k) != v}
+    ids.update(uids)
+    with open(path, "w") as f:
+        json.dump(dict(sorted(ids.items())), f, indent=4)
+        f.write("\n")
+    return diff
 
 
 ## 常见标的合集列表，便于共同分析, 欢迎贡献:)

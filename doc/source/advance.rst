@@ -38,7 +38,8 @@ get_daily 数据透明缓存
 不会去爬取重复数据。如果想要把数据本地化存储，只需要 ``xa.set_backend(backend=, path=, prefix=, precached=)`` 即可。
 
 其中 backend 同样可以是 csv 和 sql，也可以是默认的 memory。
-path 与第一部分相同为 csv 存储的文件夹或 sql 的 engine 对象。prefix 是每个表单会添加的前缀，否则默认是用 code 做键值。
+path 与第一部分相同为 csv 存储的文件夹或 sql 的 engine 对象。backend 为 csv 时 path 可省略，即 ``xa.set_backend(backend="csv")``，
+此时数据存于用户目录 ``~/.xalpha/cache``，该目录可通过环境变量 ``XALPHA_HOME`` 修改（实际为 ``$XALPHA_HOME/cache``）。prefix 是每个表单会添加的前缀，否则默认是用 code 做键值。
 precached 可以不设，若设置为 %Y%m%d 的时间字符串格式，则代表第一次爬取就"预热"从 precached 到昨日的数据缓存。
 注意到即使选取了数据库或文件作为后端，内存作为二级缓存依旧发挥作用，只要数据不改变，仍会直接读取内存数据，因此提升读写数据速度。
 
@@ -104,7 +105,7 @@ xalpha 的数据来自天天基金，英为财情，雪球，彭博，标普，�
 之后通过 ``xa.provider.set_jq_data(user, password)`` 即可。
 
 如果希望不需要每次使用 xalpha 都重新鉴权，也可以在 ``set_jq_data`` 添加 ``persistent=True``
-的选项，这样聚宽账户密码会简单编码后存在本地（无加密保护，请自行衡量安全性），以后每次 ``import xalpha`` 聚宽的数据源都会自动激活。
+的选项，这样聚宽账户密码会简单编码后存在本地 ``~/.xalpha/jq_auth.txt`` （无加密保护，请自行衡量安全性），以后每次 ``import xalpha`` 聚宽的数据源都会自动激活。
 
 云端使用 xalpha
 +++++++++++++++++

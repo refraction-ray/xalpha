@@ -61,7 +61,7 @@ yesterdaydash = lambda: dt.datetime.strftime(yesterdayobj(), "%Y-%m-%d")
 
 
 # list: all the trade date of domestic stock market in the form of string
-# update per year by ``xa.misc.update_caldate("xalpha/caldate.csv", "2023")``
+# update per year by ``xa.misc.update_caldate("xalpha/caldate.csv", "2023")`` (procedure in AGENTS.md)
 caldate = pd.read_csv(os.path.join(__path__[0], "caldate.csv"))
 # data source
 # pro = ts.pro_api()
@@ -519,9 +519,12 @@ def bget_json(*args, **kws):
 #                 raise e
 #             time.sleep(0.5*count)
 
-# extract from xa.misc.get_tdx_holidays
+# extract from xa.misc.get_tdx_holidays, update per year (procedure in AGENTS.md)
 with open(os.path.join(__path__[0], "holiday.json"), "r") as f:
     holidays = json.load(f)
+
+# 用户可写目录，放在包外以免 pip 升级时被覆盖，可用环境变量 XALPHA_HOME 指定
+xalpha_home = os.path.expanduser(os.environ.get("XALPHA_HOME", "~/.xalpha"))
 
 ## simple subsitution for holdings.py
 

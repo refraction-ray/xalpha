@@ -55,6 +55,7 @@ from xalpha.cons import (
     today_obj,
     _float,
     last_onday,
+    xalpha_home,
 )
 from xalpha.provider import data_source
 from xalpha.exceptions import DataPossiblyWrong, ParserFailure, HttpStatusError
@@ -286,107 +287,53 @@ def dstr2dobj(dstr):
     return d_obj
 
 
-# 英为财情页面 url 到内部 id 的对照，避免为查 id 频繁访问页面而被限流 (HTTP 429)
-investing_ids = {
-    "commodities/brent-oil": 8833,
-    "commodities/crude-oil": 8849,
-    "commodities/gold": 8830,
-    "currencies/inr-cny": 1865,
-    "currencies/usd-cny": 2111,
-    "etfs/2830-hong-kong": 1209056,
-    "etfs/3175": 1159028,
-    "etfs/amundi-etf-msci-india": 38808,
-    "etfs/barclays-1-3-year-treasury-bond-mx": 1036845,
-    "etfs/cbnd": 1159656,
-    "etfs/direxion-daily-30-yr-treas.-bull-3x": 40652,
-    "etfs/direxion-daily-gold-miners-bull-2x": 44639,
-    "etfs/direxion-daily-jr-gld-mnrs-bull-3x": 941457,
-    "etfs/egshares-india-consumer": 44926,
-    "etfs/etfs-brent-crude": 38324,
-    "etfs/etfs-copper": 37456,
-    "etfs/etfs-crude-oil": 38335,
-    "etfs/etfs-leveraged-crude-oil": 38444,
-    "etfs/etfs-physical-swiss-gold-shares": 40655,
-    "etfs/etfs-silver-trust-us": 44582,
-    "etfs/etfsblmbrg-allcom-strt-k1-free": 1011755,
-    "etfs/gdxu": 1168286,
-    "etfs/global-x-copper-miners": 44650,
-    "etfs/global-x-lithium": 44657,
-    "etfs/graniteshares-gold-trust": 1045822,
-    "etfs/iaum": 1175268,
-    "etfs/ishares-3-7-year-treasury-bond-mx": 1036854,
-    "etfs/ishares-comex-gold-trust": 38181,
-    "etfs/ishares-core-sp-bse-sensex-india": 994200,
-    "etfs/ishares-dj-us-energy-sector-fund": 40673,
-    "etfs/ishares-dj-us-oil-gas-exp.---prod.": 38215,
-    "etfs/ishares-ftse-a50-china": 959572,
-    "etfs/ishares-lehman-20-year-treas": 40654,
-    "etfs/ishares-msci-global-gold-miners-be": 44703,
-    "etfs/ishares-msci-india": 44929,
-    "etfs/ishares-msci-india-small-cap": 44930,
-    "etfs/ishares-msci-india-ucits-usd-acc": 1140513,
-    "etfs/ishares-s-p-global-energy": 520,
-    "etfs/ishares-s-p-gsci-commod": 515,
-    "etfs/ishares-silver-trust": 9236,
-    "etfs/lyxor-msci-india": 47586,
-    "etfs/market-vectors-junior-gold-miners": 40682,
-    "etfs/market-vectors-oil-services": 40683,
-    "etfs/mitsubishi-japan-physical-gold": 953277,
-    "etfs/nbcm": 1198219,
-    "etfs/next-funds-cnx-nifty-linked": 953282,
-    "etfs/next-funds-nomura-crude-oil-long": 953293,
-    "etfs/perth-mint-physical-gold": 1094045,
-    "etfs/powershares-db-agriculture-fund": 40684,
-    "etfs/powershares-db-base-metals-fund": 44715,
-    "etfs/powershares-db-commodity-index": 14178,
-    "etfs/powershares-db-gold-double-long": 14180,
-    "etfs/powershares-db-oil-fund": 44792,
-    "etfs/powershares-db-optimum-yield-divers": 959523,
-    "etfs/powershares-db-usd-index-bullish": 37471,
-    "etfs/powershares-india-portfolio": 44931,
-    "etfs/proshares---ultra-oil---gas": 44574,
-    "etfs/proshares-ultra-dj-ubs-crude-oil": 14218,
-    "etfs/proshares-ultra-gold": 40687,
-    "etfs/proshares-ultrash.-djubs-ntrl-gas": 44984,
-    "etfs/proshares-ultrashort-dj-ubs-crude-o": 14208,
-    "etfs/proshares-vix-short-term-futures": 40667,
-    "etfs/s-p-india-nifty-fifty": 45473,
-    "etfs/silver-miners": 44728,
-    "etfs/simplex-wti": 953362,
-    "etfs/source-physical-gold-p-etc-certs": 45696,
-    "etfs/spdr-energy-select-sector-fund": 40657,
-    "etfs/spdr-gold-minishares": 1088680,
-    "etfs/spdr-gold-trust": 9227,
-    "etfs/spdr-s-p-oil--gas-explor---product": 38284,
-    "etfs/sprott-physical-gold-trust": 40693,
-    "etfs/ubs-cmci-oil-sf-usd": 995771,
-    "etfs/united-states-12-month-oil": 44793,
-    "etfs/united-states-brent-oil-fund-lp": 44634,
-    "etfs/united-states-copper-index-fund": 44787,
-    "etfs/united-states-oil-fund": 44794,
-    "etfs/us-natural-gas-fund": 9246,
-    "etfs/vanguard-energy": 45405,
-    "etfs/vanguard-total-bond-market": 45423,
-    "etfs/wisdomtree-india-earnings-fund": 44932,
-    "indices/dj-industrial-average": 169,
-    "indices/dj-us-select-oil-exploration-prod": 954528,
-    "indices/france-40": 167,
-    "indices/france-40-futures": 8853,
-    "indices/germany-30": 172,
-    "indices/germany-30-futures": 8826,
-    "indices/hang-sen-40": 179,
-    "indices/india-50-futures": 8985,
-    "indices/japan-ni225": 178,
-    "indices/nq-100": 20,
-    "indices/nq-100-futures": 8874,
-    "indices/s-p-cnx-nifty": 17940,
-    "indices/s-p-oil-gas-exploration-product-tr": 1010825,
-    "indices/switzerland-20": 176,
-    "indices/uk-100": 27,
-    "indices/us-30-futures": 8873,
-    "indices/us-spx-500": 166,
-    "indices/us-spx-500-futures": 8839,
-}
+# 英为财情页面 url 到内部 id 的对照，避免为查 id 频繁访问页面而被限流 (HTTP 429)。
+# 默认表随包发布 (xalpha/investing_ids.json)，新查到的 id 存入用户目录下的同名文件，
+# pip 升级不会覆盖用户文件，读取时用户文件优先
+# 发版前用 xa.misc.update_investing_ids 把用户文件并入默认表
+investing_ids_path = os.path.join(xalpha_home, "investing_ids.json")
+
+
+def _load_investing_ids():
+    with open(os.path.join(os.path.dirname(__file__), "investing_ids.json"), "r") as f:
+        ids = json.load(f)
+    if os.path.exists(investing_ids_path):
+        try:
+            with open(investing_ids_path, "r") as f:
+                ids.update(json.load(f))
+        except ValueError as e:
+            logger.warning(
+                "ignore corrupted %s due to %r, it will be rewritten on next save"
+                % (investing_ids_path, e)
+            )
+    return ids
+
+
+investing_ids = _load_investing_ids()
+
+
+def _save_investing_id(suburl, id_):
+    """
+    把新查到的 id 写入用户目录的对照表，写入失败不影响本次取数
+    """
+    ids = {}
+    try:
+        if os.path.exists(investing_ids_path):
+            with open(investing_ids_path, "r") as f:
+                ids = json.load(f)
+    except ValueError:
+        pass
+    ids[suburl] = id_
+    tmp = investing_ids_path + ".%s.tmp" % os.getpid()
+    try:
+        os.makedirs(os.path.dirname(investing_ids_path), exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump(dict(sorted(ids.items())), f, indent=4)
+        os.replace(tmp, investing_ids_path)
+    except OSError as e:
+        logger.warning(
+            "fail to save investing id to %s due to %r" % (investing_ids_path, e)
+        )
 
 
 @lru_cache(maxsize=256)
@@ -424,7 +371,10 @@ def get_investing_id(suburl, app=False):  # pylint: disable=unused-argument
     suburl = suburl.strip("/")
     if suburl in investing_ids:
         return str(investing_ids[suburl])
-    return get_investing_state(suburl)["instrumentId"]
+    id_ = int(get_investing_state(suburl)["instrumentId"])
+    investing_ids[suburl] = id_
+    _save_investing_id(suburl, id_)
+    return str(id_)
 
 
 def _variate_ua():
@@ -2491,7 +2441,8 @@ def get_fund_peb_range(code, start, end):
 
 def set_backend(**ioconf):
     """
-    设定 xalpha get_daily 函数的缓存后端，默认为内存。 ioconf 参数设置可参考 :func:`cachedio`
+    设定 xalpha get_daily 函数的缓存后端，默认为内存。 ioconf 参数设置可参考 :func:`cachedio`。
+    backend 为 csv 且不指定 path 时，缓存存于用户目录 ``~/.xalpha/cache`` (可用环境变量 XALPHA_HOME 指定)
 
     :param ioconf:
     :return: None.
@@ -2499,6 +2450,9 @@ def set_backend(**ioconf):
 
     if not ioconf:
         ioconf = {"backend": "memory"}
+    if ioconf.get("backend") == "csv" and not ioconf.get("path"):
+        ioconf["path"] = os.path.join(xalpha_home, "cache")
+        os.makedirs(ioconf["path"], exist_ok=True)
     get_daily = cachedio(**ioconf)(_get_daily)
     prefix = ioconf.get("prefix", "")
     ioconf["prefix"] = "iw-" + prefix
