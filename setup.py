@@ -33,12 +33,15 @@ setuptools.setup(
         "scipy",
         "matplotlib",
         "requests",
-        "pyecharts==1.7.1;python_version<='3.9'",  # broken api between 0.x and 1.x
-        "pyecharts==1.9.1;python_version>'3.9'",
+        "pyecharts>=1.7.1",  # broken api between 0.x and 1.x, 2.x tested ok
         "beautifulsoup4>=4.9.0",
         "sqlalchemy",
         "pysocks",  # sock5 proxy support
     ],
+    extras_require={
+        # browser TLS fingerprint for investing.com and bloomberg.com behind anti-bot checks
+        "browser": ["curl_cffi"],
+    },
     tests_require=["pytest"],
     classifiers=(
         "Programming Language :: Python :: 3",

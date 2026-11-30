@@ -10,6 +10,18 @@
 
 - 更新 2027 A 股交易日历
 
+- 修复英为财情数据源：网页与 app 接口被 Cloudflare 按 TLS 指纹拦截（403），新增可选依赖 `curl_cffi`（`pip install "xalpha[browser]"`）模拟浏览器指纹访问；日线改用 `api.investing.com` JSON 接口，实时改为解析页面内嵌数据（被限流时回退 app 接口），小时线改用新图表接口，`get_investing_id` 优先查内置对照表
+
+- 修复彭博数据源（同样需要 `curl_cffi`），已停更标的返回空表而非报错；标普官网数据源改用 `curl_cffi` 并修复空列导致全表被丢弃的问题，但该站短时间多次请求后仍会封禁 IP
+
+- 修复雪球 `.SPX` 无数据的问题（雪球已改名为 `.INX`），日线、实时与 bar 自动映射
+
+- FT 数据源 `NKY:NKI`（日经 225）自动映射为新代码 `n225:NIK`，代码不存在时报错提示
+
+- 修复 `QDIIPredict` 与 `is_on` 因英为数据源失效而无法使用的问题，移除 501018 内置持仓中已退市的两只 ETF
+
+- 移除对 `simplejson` 的直接依赖，放宽 pyecharts 版本限制以支持 pyecharts 2.x
+
 ## v0.12.4 - 2026.07.07
 
 - 移除 numpy 版本上限以兼容 Python 3.12 下的现代科学计算环境

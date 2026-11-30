@@ -51,8 +51,9 @@ def test_get_fund_pt():
     assert round(df[df["date"] < "2020-01-01"].iloc[-1]["bond_ratio"], 2) == 0.08
 
 
-@pytest.mark.skip(reason="cninvesting explorer check")
+@pytest.mark.local
 def test_get_investing():
+    pytest.importorskip("curl_cffi")
     df1 = xa.get_daily(code="indices/germany-30")
     df2 = xa.get_daily(code="172")
     assert (
@@ -63,18 +64,19 @@ def test_get_investing():
     df.v_kline(ucolor="#ffffff", ucolorborder="#ef232a")
 
 
-# @pytest.mark.local
-@pytest.mark.skip(reason="cninvesting explorer check")
+@pytest.mark.local
 def test_get_investng_app():
+    pytest.importorskip("curl_cffi")
     df = xa.get_daily(
         code="INA-currencies/usd-cny", end="20200307", prev=30
     )  # 似乎外网链接有问题？
     assert round(df.iloc[-1]["close"], 4) == 6.9321
-    assert xa.get_rt("INA-indices/germany-30")["name"] == "德国DAX30指数 (GDAXI)"
+    assert xa.get_rt("INA-indices/germany-30")["name"] == "德国DAX30指数"
 
 
 def test_get_xueqiu_rt():
     assert xa.get_rt("PDD")["currency"] == "USD"
+    assert xa.get_rt(".SPX")["currency"] == "USD"  # renamed as .INX in xueqiu
     assert xa.get_rt("03333")["name"] == xa.get_rt("HK03333")["name"]
     assert isinstance(xa.get_rt("SH501018")["percent"], float)
 
@@ -88,10 +90,13 @@ def test_get_sina_rt():
     xa.get_rt("sina-fx_susdcny")
 
 
-@pytest.mark.skip(reason="cninvesting explorer check")
+@pytest.mark.local
 def test_get_investing_rt():
-    assert xa.get_rt("currencies/usd-cny")["currency"] == None
-    assert xa.get_rt("/indices/germany-30")["name"] == "德国DAX30指数 (GDAXI)"
+    pytest.importorskip("curl_cffi")
+    assert xa.get_rt("currencies/usd-cny")["currency"] == "CNY"
+    assert xa.get_rt("/indices/germany-30")["name"] == "德国DAX30指数"
+    assert xa.get_rt("commodities/brent-oil")["rollover"]
+    assert xa.get_rt("indices/germany-30", _from="INA")["currency"] == "EUR"
     ext = xa.get_rt("equities/pinduoduo")["current_ext"]
     assert isinstance(ext, float) or (ext is None)
 
@@ -103,7 +108,7 @@ def test_get_ft_rt():
 
 
 @pytest.mark.skip(
-    reason="sp fetcher is currently to be fixed for new version of websites"
+    reason="spglobal blocks the IP after a few requests even with curl_cffi"
 )
 def test_get_sp_daily():
     df = xa.get_daily("SP5475707.2", start="20200202", end="20200303")
@@ -112,10 +117,16 @@ def test_get_sp_daily():
     assert round(df.iloc[-1]["close"], 3) == 1349.31
 
 
-# @pytest.mark.local
-@pytest.mark.skip(reason="blommberg network connection issue")
-def test_get_bb_daily(proxy):
-    df = xa.get_daily("BB-FGERBIU:ID", prev=10)
+@pytest.mark.local
+def test_get_bb_daily():
+    pytest.importorskip("curl_cffi")
+    df = xa.get_daily("BB-SPX:IND", start="20260101", end="20260303")
+    assert round(df[df["date"] == "2026-03-02"].iloc[0]["close"], 2) == round(
+        xa.get_daily(".INX", start="20260101", end="20260303")
+        .set_index("date")
+        .loc["2026-03-02", "close"],
+        2,
+    )
 
 
 # the API is ok for IP beyond mainland cn

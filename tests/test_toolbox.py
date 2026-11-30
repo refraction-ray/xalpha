@@ -81,8 +81,9 @@ def test_get_currency():
     assert xa.toolbox._get_currency_code("JPY") == "100JPY/CNY"
 
 
-@pytest.mark.skip(reason="cninvesting server check")
+@pytest.mark.local
 def test_qdii_predict():
+    pytest.importorskip("curl_cffi")
     hb = xa.QDIIPredict(
         "SZ162411",
         t1dict={".SPSIOP": 91},
@@ -98,11 +99,13 @@ def test_qdii_predict():
     hb.analyse()
 
 
-# @pytest.mark.local
-@pytest.mark.skip(reason="cninvesting server check")
+@pytest.mark.local
 def test_qdii_predict_local():
-    xc = xa.QDIIPredict("SZ165513", positions=True)
-    xc.get_t0_rate()
+    pytest.importorskip("curl_cffi")
+    xc = xa.QDIIPredict("SH501018", positions=True)
+    xc.get_t1()
+    xc.get_t0()
+    assert xa.toolbox.is_on("2026-11-25", "US")
 
 
 def test_rt_predict():

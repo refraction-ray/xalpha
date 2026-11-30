@@ -7,12 +7,13 @@ for almost everything in the market
 import datetime as dt
 import inspect
 import io
+import json
 import logging
+import re
 import os
 import sys
 import time
 from functools import lru_cache, wraps
-from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -45,6 +46,8 @@ from xalpha.cons import (
     rget,
     rpost,
     rget_json,
+    bget,
+    bget_json,
     rpost_json,
     tz_bj,
     pd_to_datetime,
@@ -54,7 +57,7 @@ from xalpha.cons import (
     last_onday,
 )
 from xalpha.provider import data_source
-from xalpha.exceptions import DataPossiblyWrong, ParserFailure
+from xalpha.exceptions import DataPossiblyWrong, ParserFailure, HttpStatusError
 
 pd.options.mode.chained_assignment = None  # turn off setwith copy warning
 thismodule = sys.modules[__name__]
@@ -160,6 +163,10 @@ def set_token(key, source="xq"):
     tokens[source] = key
 
 
+# 雪球已改名的代码，旧代码 -> 新代码
+xq_alias = {".SPX": ".INX"}
+
+
 def get_historical_fromxq(code, count, type_="before", full=False):
     """
 
@@ -169,6 +176,7 @@ def get_historical_fromxq(code, count, type_="before", full=False):
     :param full:
     :return:
     """
+    code = xq_alias.get(code, code)
     url = "https://stock.xueqiu.com/v5/stock/chart/kline.json?symbol={code}&begin={tomorrow}&period=day&type={type_}&count=-{count}"
     if full:
         url += "&indicator=kline,pe,pb,ps,pcf,market_capital,agt,ggt,balance"
@@ -207,63 +215,41 @@ def get_industry_fromxq(code):
 
 
 def get_historical_fromcninvesting(curr_id, st_date, end_date, app=False):
-    data = {
-        "curr_id": curr_id,
-        #  "smlID": smlID,  # ? but seems to be fixed with curr_id, it turns out it doesn't matter
-        "st_date": st_date,  # %Y/%m/%d
-        "end_date": end_date,
-        "interval_sec": "Daily",
-        "sort_col": "date",
-        "sort_ord": "DESC",
-        "action": "historical_data",
+    """
+    英为财情日线数据，原网页和 app 的 HistoricalDataAjax 接口已下线，改用 api.investing.com 的 JSON 接口，
+    返回列与原网页表格一致，交由 :func:`prettify` 处理
+
+    :param curr_id: str or int, investing 内部 id
+    :param st_date: str, %Y/%m/%d
+    :param end_date: str, %Y/%m/%d
+    :param app: bool, 仅为兼容保留，网页与 app 现共用同一接口
+    :return: pd.DataFrame
+    """
+    r = bget_json(
+        "https://api.investing.com/api/financialdata/historical/{curr_id}?\
+start-date={start}&end-date={end}&time-frame=Daily&add-missing-rows=false".format(
+            curr_id=curr_id,
+            start=st_date.replace("/", "-"),
+            end=end_date.replace("/", "-"),
+        ),
+        headers={"domain-id": "cn"},
+    )
+    cols = ["日期", "收盘", "开盘", "高", "低", "交易量", "涨跌幅"]
+    if not r["data"]:
+        return pd.DataFrame(columns=cols)
+    dfdict = {
+        "日期": [
+            dt.datetime.strptime(d["rowDateTimestamp"][:10], "%Y-%m-%d")
+            for d in r["data"]
+        ],
+        "收盘": [d["last_close"] for d in r["data"]],
+        "开盘": [d["last_open"] for d in r["data"]],
+        "高": [d["last_max"] for d in r["data"]],
+        "低": [d["last_min"] for d in r["data"]],
+        "交易量": [d["volume"] for d in r["data"]],
+        "涨跌幅": [d["change_precent"] + "%" for d in r["data"]],
     }
-    if not app:  # fetch from web api
-        r = rpost(
-            "https://cn.investing.com/instruments/HistoricalDataAjax",
-            data=data,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4)\
-                    AppleWebKit/537.36 (KHTML, like Gecko)",
-                "Host": "cn.investing.com",
-                "X-Requested-With": "XMLHttpRequest",
-            },
-        )
-    else:  # fetch from app api
-        r = rpost(
-            "https://cnappapi.investing.com/instruments/HistoricalDataAjax",
-            data=data,
-            headers={
-                "Accept": "*/*",
-                "Accept-Encoding": "gzip",
-                "Accept-Language": "zh-cn",
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "User-Agent": "Investing.China/0.0.3 CFNetwork/1121.2.2 Darwin/19.3.0",
-                "ccode": "CN",
-                #'ccode_time': '1585551041.986028',
-                "x-app-ver": "117",
-                "x-meta-ver": "14",
-                "x-os": "ios",
-                "x-uuid": str(uuid4()),
-                "Host": "cn.investing.com",
-                "X-Requested-With": "XMLHttpRequest",
-            },
-        )
-    s = BeautifulSoup(r.text, "lxml")
-    dfdict = {}
-    cols = []
-    for col in s.find_all("th"):
-        dfdict[str(col.contents[0])] = []
-        cols.append(str(col.contents[0]))
-    num_cols = len(cols)
-    for i, td in enumerate(s.find_all("td")[:-5]):
-        if cols[i % num_cols] == "日期":
-            dfdict[cols[i % num_cols]].append(
-                dt.datetime.strptime(str(td.string), "%Y年%m月%d日")
-            )
-        else:
-            dfdict[cols[i % num_cols]].append(str(td.string))
-    return pd.DataFrame(dfdict)
+    return pd.DataFrame(dfdict, columns=cols)
 
 
 def prettify(df):
@@ -300,43 +286,145 @@ def dstr2dobj(dstr):
     return d_obj
 
 
-@lru_cache(maxsize=1024)
-def get_investing_id(suburl, app=False):
-    if not app:
-        url = "https://cn.investing.com"
-    else:
-        url = "https://cnappapi.investing.com"
+# 英为财情页面 url 到内部 id 的对照，避免为查 id 频繁访问页面而被限流 (HTTP 429)
+investing_ids = {
+    "commodities/brent-oil": 8833,
+    "commodities/crude-oil": 8849,
+    "commodities/gold": 8830,
+    "currencies/inr-cny": 1865,
+    "currencies/usd-cny": 2111,
+    "etfs/2830-hong-kong": 1209056,
+    "etfs/3175": 1159028,
+    "etfs/amundi-etf-msci-india": 38808,
+    "etfs/barclays-1-3-year-treasury-bond-mx": 1036845,
+    "etfs/cbnd": 1159656,
+    "etfs/direxion-daily-30-yr-treas.-bull-3x": 40652,
+    "etfs/direxion-daily-gold-miners-bull-2x": 44639,
+    "etfs/direxion-daily-jr-gld-mnrs-bull-3x": 941457,
+    "etfs/egshares-india-consumer": 44926,
+    "etfs/etfs-brent-crude": 38324,
+    "etfs/etfs-copper": 37456,
+    "etfs/etfs-crude-oil": 38335,
+    "etfs/etfs-leveraged-crude-oil": 38444,
+    "etfs/etfs-physical-swiss-gold-shares": 40655,
+    "etfs/etfs-silver-trust-us": 44582,
+    "etfs/etfsblmbrg-allcom-strt-k1-free": 1011755,
+    "etfs/gdxu": 1168286,
+    "etfs/global-x-copper-miners": 44650,
+    "etfs/global-x-lithium": 44657,
+    "etfs/graniteshares-gold-trust": 1045822,
+    "etfs/iaum": 1175268,
+    "etfs/ishares-3-7-year-treasury-bond-mx": 1036854,
+    "etfs/ishares-comex-gold-trust": 38181,
+    "etfs/ishares-core-sp-bse-sensex-india": 994200,
+    "etfs/ishares-dj-us-energy-sector-fund": 40673,
+    "etfs/ishares-dj-us-oil-gas-exp.---prod.": 38215,
+    "etfs/ishares-ftse-a50-china": 959572,
+    "etfs/ishares-lehman-20-year-treas": 40654,
+    "etfs/ishares-msci-global-gold-miners-be": 44703,
+    "etfs/ishares-msci-india": 44929,
+    "etfs/ishares-msci-india-small-cap": 44930,
+    "etfs/ishares-msci-india-ucits-usd-acc": 1140513,
+    "etfs/ishares-s-p-global-energy": 520,
+    "etfs/ishares-s-p-gsci-commod": 515,
+    "etfs/ishares-silver-trust": 9236,
+    "etfs/lyxor-msci-india": 47586,
+    "etfs/market-vectors-junior-gold-miners": 40682,
+    "etfs/market-vectors-oil-services": 40683,
+    "etfs/mitsubishi-japan-physical-gold": 953277,
+    "etfs/nbcm": 1198219,
+    "etfs/next-funds-cnx-nifty-linked": 953282,
+    "etfs/next-funds-nomura-crude-oil-long": 953293,
+    "etfs/perth-mint-physical-gold": 1094045,
+    "etfs/powershares-db-agriculture-fund": 40684,
+    "etfs/powershares-db-base-metals-fund": 44715,
+    "etfs/powershares-db-commodity-index": 14178,
+    "etfs/powershares-db-gold-double-long": 14180,
+    "etfs/powershares-db-oil-fund": 44792,
+    "etfs/powershares-db-optimum-yield-divers": 959523,
+    "etfs/powershares-db-usd-index-bullish": 37471,
+    "etfs/powershares-india-portfolio": 44931,
+    "etfs/proshares---ultra-oil---gas": 44574,
+    "etfs/proshares-ultra-dj-ubs-crude-oil": 14218,
+    "etfs/proshares-ultra-gold": 40687,
+    "etfs/proshares-ultrash.-djubs-ntrl-gas": 44984,
+    "etfs/proshares-ultrashort-dj-ubs-crude-o": 14208,
+    "etfs/proshares-vix-short-term-futures": 40667,
+    "etfs/s-p-india-nifty-fifty": 45473,
+    "etfs/silver-miners": 44728,
+    "etfs/simplex-wti": 953362,
+    "etfs/source-physical-gold-p-etc-certs": 45696,
+    "etfs/spdr-energy-select-sector-fund": 40657,
+    "etfs/spdr-gold-minishares": 1088680,
+    "etfs/spdr-gold-trust": 9227,
+    "etfs/spdr-s-p-oil--gas-explor---product": 38284,
+    "etfs/sprott-physical-gold-trust": 40693,
+    "etfs/ubs-cmci-oil-sf-usd": 995771,
+    "etfs/united-states-12-month-oil": 44793,
+    "etfs/united-states-brent-oil-fund-lp": 44634,
+    "etfs/united-states-copper-index-fund": 44787,
+    "etfs/united-states-oil-fund": 44794,
+    "etfs/us-natural-gas-fund": 9246,
+    "etfs/vanguard-energy": 45405,
+    "etfs/vanguard-total-bond-market": 45423,
+    "etfs/wisdomtree-india-earnings-fund": 44932,
+    "indices/dj-industrial-average": 169,
+    "indices/dj-us-select-oil-exploration-prod": 954528,
+    "indices/france-40": 167,
+    "indices/france-40-futures": 8853,
+    "indices/germany-30": 172,
+    "indices/germany-30-futures": 8826,
+    "indices/hang-sen-40": 179,
+    "indices/india-50-futures": 8985,
+    "indices/japan-ni225": 178,
+    "indices/nq-100": 20,
+    "indices/nq-100-futures": 8874,
+    "indices/s-p-cnx-nifty": 17940,
+    "indices/s-p-oil-gas-exploration-product-tr": 1010825,
+    "indices/switzerland-20": 176,
+    "indices/uk-100": 27,
+    "indices/us-30-futures": 8873,
+    "indices/us-spx-500": 166,
+    "indices/us-spx-500-futures": 8839,
+}
+
+
+@lru_cache(maxsize=256)
+def get_investing_state(suburl):
+    """
+    英为财情标的页面内嵌的 Next.js 数据，包含 id、名称、实时价格、交易所和期货展期信息
+
+    :param suburl: str, eg. "indices/germany-30"
+    :return: dict, 含 instrumentId, instrument 等键
+    """
+    url = "https://cn.investing.com"
     if not suburl.startswith("/"):
         url += "/"
     url += suburl
-    if not app:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4) AppleWebKit/537.36"
-        }
-    else:
-        headers = {
-            "Accept": "*/*",
-            "Accept-Encoding": "gzip",
-            "Accept-Language": "zh-cn",
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "User-Agent": "Investing.China/0.0.3 CFNetwork/1121.2.2 Darwin/19.3.0",
-            "ccode": "CN",
-            #'ccode_time': '1585551041.986028',
-            "x-app-ver": "117",
-            "x-meta-ver": "14",
-            "x-os": "ios",
-            "x-uuid": str(uuid4()),
-            "Host": "cn.investing.com",
-            "X-Requested-With": "XMLHttpRequest",
-        }
-    r = rget(
-        url,
-        headers=headers,
+    r = bget(url)
+    data = json.loads(
+        re.search(
+            r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
+            r.text,
+            re.S,
+        ).group(1)
     )
-    s = BeautifulSoup(r.text, "lxml")
-    pid = s.find("span", id="last_last")["class"][-1].split("-")[1]
-    return pid
+    for v in data["props"]["pageProps"]["state"].values():
+        if isinstance(v, dict) and "instrumentId" in v:
+            return v
+    raise ParserFailure("no instrument data found in investing page %s" % suburl)
+
+
+def get_investing_id(suburl, app=False):  # pylint: disable=unused-argument
+    """
+    :param suburl: str, eg. "indices/germany-30"
+    :param app: bool, 仅为兼容保留
+    :return: str, investing 内部 id
+    """
+    suburl = suburl.strip("/")
+    if suburl in investing_ids:
+        return str(investing_ids[suburl])
+    return get_investing_state(suburl)["instrumentId"]
 
 
 def _variate_ua():
@@ -609,24 +697,13 @@ def get_historical_fromsp(code, start=None, end=None, region="www", **kws):
     url = "https://{region}.spglobal.com/spdji/en/idsexport/file.xls?\
 selectedModule=PerformanceGraphView&selectedSubModule=Graph\
 &yearFlag={flag}YearFlag&indexId={code}".format(region=region, flag=flag, code=code)
-    r = rget(
-        url,
-        headers={
-            "sec-fetch-dest": "document",
-            "sec-fetch-mode": "navigate",
-            "sec-fetch-site": "same-origin",
-            "sec-fetch-user": "?1",
-            "upgrade-insecure-requests": "1",
-            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4) AppleWebKit/537.36 (KHTML, like Gecko)",
-        },
-    )
-    df = pd.read_excel(r.content, engine="xlrd")
-    # print(df.iloc[:10])
+    r = bget(url)  # 标普官网同样按 TLS 指纹拦截
+    df = pd.read_excel(io.BytesIO(r.content), engine="xlrd")
     df = df.iloc[6:]
-    df = df.dropna()
     df["close"] = df["Unnamed: " + col]
     df["date"] = pd_to_datetime(df["Unnamed: 0"])
-    df = df[["date", "close"]]
+    df = df[["date", "close"]].dropna()  # TR 等未选中的列可能整列为空
+    df["close"] = df["close"].astype(float)
     return df
 
 
@@ -654,17 +731,14 @@ def get_historical_frombb(code, start=None, end=None, **kws):
         years = "5_YEAR"
     url = "https://www.bloomberg.com/markets2/api/history/{code}/PX_LAST?\
 timeframe={years}&period=daily&volumePeriod=daily".format(years=years, code=code)
-    r = rget_json(
+    r = bget_json(
         url,
         headers={
-            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4) AppleWebKit/537.36 (KHTML, like Gecko)",
             "referer": "https://www.bloomberg.com/quote/{code}".format(code=code),
-            "sec-fetch-dest": "empty",
-            "sec-fetch-mode": "cors",
-            "sec-fetch-site": "same-origin",
-            "accept": "*/*",
         },
     )
+    if not r[0]["price"]:  # 已停止更新的标的在较短 timeframe 内无数据
+        return pd.DataFrame(columns=["date", "close"])
     df = pd.DataFrame(r[0]["price"])
     df["close"] = df["value"]
     df["date"] = pd_to_datetime(df["dateTime"])
@@ -1302,6 +1376,7 @@ def _get_daily(
 def get_xueqiu_rt(code):
     if code.startswith("HK") and code[2:].isdigit():
         code = code[2:]
+    code = xq_alias.get(code, code)
     url = "https://stock.xueqiu.com/v5/stock/quote.json?symbol={code}&extend=detail"
     r = rget_json(
         url.format(code=code),
@@ -1350,91 +1425,105 @@ def get_xueqiu_rt(code):
     }
 
 
-def get_cninvesting_rt(suburl, app=False):
-    if not app:
-        url = "https://cn.investing.com"
-    else:
-        url = "https://cnappapi.investing.com"
-    if not suburl.startswith("/"):
-        url += "/"
-    url += suburl
-    if not app:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4) AppleWebKit/537.36"
-        }
-    else:
-        headers = {
-            "Accept": "*/*",
-            "Accept-Encoding": "gzip",
-            "Accept-Language": "zh-cn",
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "User-Agent": "Investing.China/0.0.3 CFNetwork/1121.2.2 Darwin/19.3.0",
-            "ccode": "CN",
-            #'ccode_time': '1585551041.986028',
-            "x-app-ver": "117",
-            "x-meta-ver": "14",
-            "x-os": "ios",
-            "x-uuid": str(uuid4()),
-            "Host": "cn.investing.com",
-            "X-Requested-With": "XMLHttpRequest",
-        }
+def get_cninvesting_rt(suburl, app=False):  # pylint: disable=unused-argument
+    """
+    英为财情实时数据，解析标的页面内嵌的 Next.js 数据
 
-    r = rget(
-        url,
-        headers=headers,
-    )
-    s = BeautifulSoup(r.text, "lxml")
-    last_last = s.find("span", id="last_last")
-    q = _float(last_last.string)
-    name = s.find("h1").string.strip()
-    ind = 0
-    timestr = s.select('span[class*="ClockBigIcon"]+span')[0].text
-    l = s.find("div", class_="lighterGrayFont").contents
-    for i, c in enumerate(l):
-        if isinstance(c, str) and c.strip() == "货币":
-            ind = i
-            break
-    if ind == 0:
-        currency = None
-    else:
-        currency = l[ind - 1].string
-    percent = _float(
-        s.find("span", attrs={"dir": "ltr", "class": "parentheses"}).string[:-1]
-    )
-    panhou = s.find("div", class_="afterHoursInfo")
-    if panhou:
-        q_ext = _float(panhou.find("span").string)
+    :param suburl: str, eg. "commodities/brent-oil"
+    :param app: bool, 仅为兼容保留
+    :return: dict
+    """
+    get_investing_state.cache_clear()  # 实时价格不能用缓存
+    try:
+        state = get_investing_state(suburl)
+    except HttpStatusError:  # 页面被限流或拦截时，改用 app 接口
+        logger.warning("investing page of %s is blocked, now trying app API" % suburl)
+        return get_cninvesting_rt_fromapp(suburl)
+    ins = state["instrument"]
+    price = ins["price"]
+
+    def _ts(ms):
+        if not ms:
+            return None
+        return dt.datetime.fromtimestamp(int(ms) / 1000, tz=tz_bj).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+
+    if price.get("showExtendedHours") == "Aftermarket":
+        q_ext = price.get("afterHoursPrice")
+        time_ext = _ts(price.get("extendedUpdateTimeUnix"))
+    elif price.get("showExtendedHours") == "Premarket":
+        q_ext = price.get("premarketPrice")
+        time_ext = _ts(price.get("preUpdateTimeUnix"))
     else:
         q_ext = None
-    market = None
-    for span in s.findAll("span", class_="elp"):
-        if span.find("a") and span.find("a")["href"].startswith("/markets"):
-            market = span.string
-    market = region_trans.get(market, market)
-    time_ext = s.select("div[class~=lastUpdated]")
-    if time_ext:
-        time_ext = time_ext[0].text.strip()
-    else:
         time_ext = None
+    market = ins["exchange"].get("marketName")
     d = {
-        "name": name,
-        "current": q,
-        "current_ext": q_ext,
-        "time": timestr,
+        "name": ins["name"]["fullName"],
+        "current": _float(price["last"]),
+        "current_ext": _float(q_ext) if q_ext else None,
+        "time": _ts(price.get("lastUpdateTime")),
         "time_ext": time_ext,
-        "currency": currency,
-        "percent": percent,
-        "market": market,
+        "currency": price.get("currency"),
+        "percent": _float(price["changePcr"]),
+        "market": region_trans.get(market, market),
     }
 
-    if suburl.startswith("commodities"):  # 商品期货展期日
-        try:
-            d["rollover"] = s.select("span[class*=float_lang_base_2]")[10].string
-            d["lastrollover"] = s.select("span[class*=float_lang_base_2]")[13].string
-        except (ValueError, IndexError, AttributeError):
+    if suburl.strip("/").startswith("commodities"):  # 商品期货展期日
+        km = state.get("keyMetrics") or {}
+        d["rollover"] = (
+            km["settlement_day"][:10].replace("-", "/")
+            if km.get("settlement_day")
+            else None
+        )
+        d["lastrollover"] = (
+            km["last_rollover_day"][:10].replace("-", "/")
+            if km.get("last_rollover_day")
+            else None
+        )
+        if d["rollover"] is None:
             logger.warning("%s cannot extract rollover date" % suburl)
-            # in case some commodities with strong page structure
+    return d
+
+
+def get_cninvesting_rt_fromapp(suburl):
+    """
+    英为财情 app 接口的实时数据，作为页面被限流时的后备，名称为英文且无 market 信息
+
+    :param suburl: str, eg. "commodities/brent-oil" or investing id
+    :return: dict
+    """
+    pid = suburl if str(suburl).isdigit() else get_investing_id(suburl)
+    r = bget_json(
+        "https://cnappapi.investing.com/get_screen.php?time_utc_offset=28800\
+&lang_ID=6&pair_ID={pid}&screen_ID=22&v2=1".format(pid=pid),
+        headers={"x-os": "ios", "x-app-ver": "124", "x-meta-ver": "14", "ccode": "CN"},
+    )
+    pair = r["data"][0]["screen_data"]["pairs_data"][0]
+    ih = pair["info_header"]
+
+    def _ts(s):
+        if not s:
+            return None
+        return dt.datetime.fromtimestamp(int(s), tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S")
+
+    d = {
+        "name": ih["pair_name_base"],
+        "current": _float(ih["last"]),
+        "current_ext": _float(ih["extended_price"]) if ih["extended_price"] else None,
+        "time": _ts(ih.get("last_timestamp")),
+        "time_ext": (
+            _ts(ih.get("extended_shown_unixtime")) if ih["extended_price"] else None
+        ),
+        "currency": ih["currency_in"],
+        "percent": _float(ih["change_precent"].strip("()")[:-1]),
+        "market": None,
+    }
+    if str(suburl).strip("/").startswith("commodities"):
+        ov = {item["key"]: item["val"] for item in pair["overview_table"]}
+        d["rollover"] = ov["结算日"].replace("-", "/") if ov.get("结算日") else None
+        d["lastrollover"] = None
     return d
 
 
@@ -1504,6 +1593,10 @@ def get_rt_from_sina(code):
     return d
 
 
+# FT 已改名的代码，旧代码 -> 新代码
+ft_alias = {"NKY:NKI": "n225:NIK"}
+
+
 def make_ft_url(code, _type="indices"):
     """
 
@@ -1511,6 +1604,7 @@ def make_ft_url(code, _type="indices"):
     :param _type: indices, commodities, currencies, funds, equities, bonds
     :return:
     """
+    code = ft_alias.get(code, code)
     if _type == "indices":
         url = "https://markets.ft.com/data/indices/tearsheet/summary?s={code}".format(
             code=code
@@ -1549,9 +1643,13 @@ def get_ft_id(code, _type="indices"):
     url = make_ft_url(code, _type=_type)
     r = rget(url)
     b = BeautifulSoup(r.text, "lxml")
-    return eval(
-        b.find("section", class_="mod-tearsheet-add-to-watchlist")["data-mod-config"]
-    )["xid"]
+    section = b.find("section", class_="mod-tearsheet-add-to-watchlist")
+    if section is None:
+        raise ParserFailure(
+            "%s not found in ft.com, search the new symbol at https://markets.ft.com"
+            % code
+        )
+    return eval(section["data-mod-config"])["xid"]
 
 
 def get_rt_from_ft(code, _type="indices"):
@@ -1825,7 +1923,7 @@ def get_rt(
             return get_cninvesting_rt(code)
         except Exception as e:
             logger.warning(
-                "Fails due to %s, now trying app source of investing.com" % e.args[0]
+                "Fails due to %r, now trying app source of investing.com" % e
             )
             return get_cninvesting_rt(code, app=True)
     elif double_check and _from in ["xueqiu", "sina"]:
@@ -2647,9 +2745,9 @@ def get_bar_frominvesting(code, prev=120, interval=3600):
     get bar data beyond daily bar
 
     :param code: str. investing id or url
-    :param prev: int, data points from now, max might be around 500, if exceed, only None is returnd
-    :param interval: default 3600. optional 60, 300, 900, 1800, 18000, 86400, "week", "month"
-    :return: pd.DataFrame or None if prev and interval unmatch the API
+    :param prev: int, data points from now
+    :param interval: default 3600. optional 60, 300, 900, 1800, 3600, 18000, 86400, "week", "month"
+    :return: pd.DataFrame or None if interval is not supported by the API
     """
     if interval == "day":
         interval = 86400
@@ -2661,34 +2759,41 @@ def get_bar_frominvesting(code, prev=120, interval=3600):
         interval = "week"
     elif interval == 86400 * 30:
         interval = "month"
+    trans = {
+        "60": "PT1M",
+        "300": "PT5M",
+        "900": "PT15M",
+        "1800": "PT30M",
+        "3600": "PT1H",
+        "18000": "PT5H",
+        "86400": "P1D",
+        "week": "P1W",
+        "month": "P1M",
+    }
+    if str(interval) not in trans:
+        return  # None
     if len(code.split("/")) == 2:
         code = get_investing_id(code)
 
-    url = "https://cn.investing.com"
-    headers = {
-        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_4)\
-                AppleWebKit/537.36 (KHTML, like Gecko)",
-        "Host": "cn.investing.com",
-        "Referer": "https://cn.investing.com/commodities/",
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-        "X-Requested-With": "XMLHttpRequest",
-    }
-
-    r = rget(
-        url
-        + "/common/modules/js_instrument_chart/api/data.php?pair_id={code}&pair_id_for_news={code}\
-&chart_type=area&pair_interval={interval}&candle_count={prev}&events=yes&volume_series=yes&period=".format(
-            code=code, prev=str(prev), interval=str(interval)
+    # the API only accepts some pointscount values (responds 500 otherwise),
+    # for more points, ask for the whole month instead
+    counts = [60, 120, 160]
+    if prev <= counts[-1]:
+        query = "pointscount=%s" % [c for c in counts if c >= prev][0]
+    else:
+        query = "period=P1M&pointscount=160"
+    r = bget_json(
+        "https://api.investing.com/api/financialdata/{code}/historical/chart/?\
+interval={interval}&{query}".format(
+            code=code, interval=trans[str(interval)], query=query
         ),
-        headers=headers,
+        headers={"domain-id": "cn"},
     )
-    if not r.text:
+    if not r.get("data"):
         return  # None
-    r = r.json()
-    df = pd.DataFrame(r["candles"], columns=["date", "close", "0", "1"])
-    df = df.drop(["0", "1"], axis=1)
+    df = pd.DataFrame(
+        [[c[0], c[4]] for c in r["data"][-prev:]], columns=["date", "close"]
+    )
     df["date"] = df["date"].apply(
         lambda t: dt.datetime.fromtimestamp(t / 1000, tz=tz_bj).replace(tzinfo=None)
     )
@@ -2716,6 +2821,7 @@ def get_bar_fromxq(code, prev, interval=3600):
         "2592000": "month",
     }
     code, type_ = decouple_code(code)
+    code = xq_alias.get(code, code)
     interval = trans.get(str(interval), interval)
     url = "https://stock.xueqiu.com/v5/stock/chart/kline.json?symbol={code}&begin={tomorrow}&period={interval}&type={type_}\
 &count=-{prev}&indicator=kline,pe,pb,ps,pcf,market_capital,agt,ggt,balance".format(

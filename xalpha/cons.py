@@ -14,7 +14,6 @@ from functools import wraps
 
 import pandas as pd
 import requests
-from simplejson.errors import JSONDecodeError
 from pyecharts.options import (
     AxisOpts,
     DataZoomOpts,
@@ -27,6 +26,11 @@ from scipy import optimize
 
 from xalpha import __path__
 from .exceptions import HttpStatusError
+
+try:
+    from curl_cffi import requests as cffi_requests
+except ImportError:
+    cffi_requests = None
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +119,11 @@ connection_errors = (
     requests.exceptions.RequestException,
     requests.exceptions.ConnectionError,
     requests.exceptions.SSLError,
-    JSONDecodeError,
+    json.JSONDecodeError,
+    requests.exceptions.JSONDecodeError,
 )
+if cffi_requests is not None:
+    connection_errors += (cffi_requests.exceptions.RequestException,)
 
 line_opts = {
     "datazoom_opts": [
@@ -349,7 +356,7 @@ def _float(n):
     return float(n)
 
 
-def reconnect(tries=5, timeout=12):
+def reconnect(tries=5, timeout=12, default_ua=True):
     def robustify(f):
         @wraps(f)
         def wrapper(*args, **kws):
@@ -364,8 +371,10 @@ def reconnect(tries=5, timeout=12):
             else:
                 url = kws.get("url", "")
             headers = kws.get("headers", {})
-            if (not headers.get("user-agent", None)) and (
-                not headers.get("User-Agent", None)
+            if (
+                default_ua
+                and (not headers.get("user-agent", None))
+                and (not headers.get("User-Agent", None))
             ):
                 headers["user-agent"] = "Mozilla/5.0"
             kws["headers"] = headers
@@ -413,6 +422,45 @@ def rget_json(*args, **kws):
 @reconnect()
 def rpost_json(*args, **kws):
     r = requests.post(*args, **kws)
+    return r.json()
+
+
+# browser TLS fingerprints to try in turn, Cloudflare accepts different ones from time to time
+impersonate_list = ["safari_ios", "safari", "chrome", "firefox133", "safari17_0"]
+
+
+def _browser_get(*args, **kws):
+    """
+    GET with the TLS fingerprint of a real browser via curl_cffi, since sites behind
+    Cloudflare (investing.com) and bloomberg.com reject the handshake of python requests.
+    On 403, the next fingerprint in ``impersonate_list`` is tried and the working one is moved to the front.
+    Falls back to requests when curl_cffi is not installed.
+    """
+    if cffi_requests is None:
+        logger.warning(
+            "curl_cffi is not installed, the request is likely rejected by the site, "
+            "install it via `pip install curl_cffi`"
+        )
+        return requests.get(*args, **kws)
+    for imp in list(impersonate_list):
+        r = cffi_requests.get(*args, impersonate=imp, **kws)
+        if r.status_code != 403:
+            impersonate_list.remove(imp)
+            impersonate_list.insert(0, imp)
+            return r
+        logger.debug("fingerprint %s is rejected with 403" % imp)
+    return r
+
+
+# no default user-agent, so that the one consistent with the impersonated browser is used
+bget = reconnect(default_ua=False)(_browser_get)
+
+
+@reconnect(default_ua=False)
+def bget_json(*args, **kws):
+    r = _browser_get(*args, **kws)
+    if r.status_code != 200:
+        raise HttpStatusError(r.status_code, args[0] if args else kws.get("url"))
     return r.json()
 
 
@@ -479,10 +527,9 @@ with open(os.path.join(__path__[0], "holiday.json"), "r") as f:
 
 holdings = {}
 holdings["501018"] = {
-    "etfs/etfs-brent-1mth-uk": 17.51,
+    # etfs/etfs-brent-1mth-uk 17.51 和 etfs/ipath-series-b-sp-gsci-crd-oil-tr 0.06 已于 2020 年退市
     "etfs/etfs-brent-crude": 15.04,
     "etfs/etfs-crude-oil": 7.34,
-    "etfs/ipath-series-b-sp-gsci-crd-oil-tr": 0.06,
     "etfs/powershares-db-oil-fund": 11.6,
     "etfs/ubs-cmci-oil-sf-usd": 8.68,
     "etfs/united-states-12-month-oil": 8.14,

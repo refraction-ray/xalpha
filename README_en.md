@@ -75,6 +75,8 @@ $ make html
 pip install xalpha
 ```
 
+The investing.com and Bloomberg data sources require a browser TLS fingerprint, install `curl_cffi` as well via `pip install "xalpha[browser]"`.
+
 Currently only supports Python 3.
 
 To try the latest version:
