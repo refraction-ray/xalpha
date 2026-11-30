@@ -631,38 +631,6 @@ def get_fundshare_byjq(code, **kws):
     return df
 
 
-@lru_cache(maxsize=1024)
-def get_futu_id(code):
-    r = rget("https://www.futunn.com/stock/{code}".format(code=code))
-    sind = r.text.find("securityId")
-    futuid = r.text[sind : sind + 30].split("=")[1].split(";")[0].strip(" ").strip("'")
-    sind = r.text.find("marketType")
-    market = r.text[sind : sind + 30].split("=")[1].split(";")[0].strip().strip("''")
-    return futuid, market
-
-
-def get_futu_historical(code, start=None, end=None):
-    fid, market = get_futu_id(code)
-    r = rget(
-        "https://www.futunn.com/new-quote/kline?security_id={fid}&type=2&market_type={market}".format(
-            fid=fid, market=market
-        )
-    )
-    df = pd.DataFrame(r.json()["data"]["list"])
-    df["date"] = df["k"].map(
-        lambda s: dt.datetime.fromtimestamp(s)
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-        .replace(tzinfo=None)
-    )
-    df["open"] = df["o"] / 1000
-    df["close"] = df["c"] / 1000
-    df["high"] = df["h"] / 1000
-    df["low"] = df["l"] / 1000
-    df["volume"] = df["v"]
-    df = df.drop(["k", "t", "o", "c", "h", "l", "v"], axis=1)
-    return df
-
-
 def get_historical_fromsp(code, start=None, end=None, region="www", **kws):
     """
     标普官网数据源
@@ -936,6 +904,8 @@ def get_historical_fromesunny(code, start=None, end=None):
     """
     易盛商品指数
 
+    TODO: 易盛官网改版，原 csv 数据路径返回 404，需找到新版站点的指数数据接口
+
     :param code: eg. ESCI000201
     :param start: just placeholder
     :param end: just placeholder
@@ -964,6 +934,7 @@ def get_historical_fromesunny(code, start=None, end=None):
 
 
 def get_historical_fromycharts(code, start, end, category, metric):
+    # TODO: ycharts 加了 AWS WAF 的 JS 验证 (HTTP 202/405)，curl_cffi 也无法通过，需另找办法
     params = {
         "securities": "include:true,id:{code},,".format(code=code),
         "calcs": "include:true,id:{metric},,".format(metric=metric),
@@ -1140,11 +1111,11 @@ def _get_daily(
 
             20. 形如 GZB30018, GZ399299 格式的数据，代表国证系列指数， GZ 之后接指数代码，代码可能包含更多字母。
 
-            21. 形如 ESCI000201 格式的数据，易盛商品指数系列，参考 http://www.esunny.com.cn/index.php?a=lists&catid=60。
+            21. （暂不可用，TODO）形如 ESCI000201 格式的数据，易盛商品指数系列，参考 http://www.esunny.com.cn/index.php?a=lists&catid=60。
 
             22. 形如 pt-F100032 格式的数据，返回指定基金每季度股票债券和现金的持仓比例
 
-            23. 形如 yc-companies/DBP，yc-companies/DBP/price 格式的数据，返回ycharts股票、ETF数据，
+            23. （暂不可用，TODO）形如 yc-companies/DBP，yc-companies/DBP/price 格式的数据，返回ycharts股票、ETF数据，
             对应网页 https://ycharts.com/companies/DBP/price，最后部分为数据含义，默认price，可选：net_asset_value（仅ETF可用）、
             total_return_price、total_return_forward_adjusted_price、average_volume_30，历史数据限制五年内。
 
@@ -1155,7 +1126,7 @@ def _get_daily(
 
             26. 形如 B-AA+.3 格式的数据，代表了 AA+ 企业债三年久期利率数据 (每周)
 
-            27. 形如 fu-00700.HK 或 fu-BA.US 格式的数据，代表了来自 https://www.futunn.com/stock/BA-US 的日线行情数据
+            27. （已下线）形如 fu-00700.HK 或 fu-BA.US 格式的富途数据，富途网页已改为 JS 验证，请改用雪球代码，如 HK00700 或 BA
 
     :param start: str. "20200101", "2020/01/01", "2020-01-01" are all legal. The starting date of daily data.
     :param end: str. format is the same as start. The ending date of daily data.
@@ -1303,8 +1274,10 @@ def _get_daily(
         df = get_bond_rates_range(code, start=start, end=end)
 
     elif _from == "fu":
-        code = code.replace(".", "-")
-        df = get_futu_historical(code, start=start, end=end)
+        raise ParserFailure(
+            "futu data source is retired as futunn.com requires a javascript challenge, "
+            "use xueqiu code instead, eg. HK00700 or BA"
+        )
 
     elif _from == "ycharts":
         df = get_historical_fromycharts(
@@ -1672,6 +1645,7 @@ def get_rt_from_ft(code, _type="indices"):
 
 
 def get_rt_from_ycharts(code):
+    # TODO: 同 get_historical_fromycharts，受 AWS WAF 拦截，且页面结构已变
     if code.startswith("yc-"):
         code = code[3:]
     url = "https://ycharts.com/" + code

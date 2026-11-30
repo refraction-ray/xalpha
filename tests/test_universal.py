@@ -250,13 +250,13 @@ def test_get_hzindex():
     assert len(xa.get_daily("HZ999002")) > 100
 
 
-@pytest.mark.skip(reason="esunny website down")
+@pytest.mark.skip(reason="TODO: esunny website redesigned, csv path is 404")
 def test_get_es():
     df = xa.get_daily("ESCI000302", start="20190419", end="2019/04/22")
     assert round(df.iloc[-1]["settlement"], 2) == 1074.80
 
 
-@pytest.mark.local
+@pytest.mark.skip(reason="TODO: ycharts is behind AWS WAF javascript challenge")
 def test_get_ycharts():
     # ycharts 可能有时也需要代理了。。。。
     d = xa.get_daily(code="yc-companies/DBP", start="20240401", end="20240405")
@@ -299,8 +299,6 @@ def test_ttjj_oversea_daily():
     assert df.iloc[-1]["close"] == 10.18
 
 
-@pytest.mark.skip(reason="futu API refactor")
-def test_get_futu():
-    df = xa.get_daily("fu-03690.HK", start="2021-01-01")
-    assert df.iloc[0]["open"] == 293.4
-    df = xa.get_daily("fu-BNO.US", start="2021-01-01")
+def test_get_futu_retired():
+    with pytest.raises(xa.exceptions.ParserFailure):
+        xa.get_daily("fu-03690.HK", start="2021-01-01")
