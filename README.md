@@ -77,11 +77,7 @@ pip install xalpha
 
 目前仅支持 python 3 。
 
-英为财情（investing.com）和彭博数据源需要模拟浏览器的 TLS 指纹才能访问，请额外安装 `curl_cffi`：
-
-```bash
-pip install "xalpha[browser]"
-```
+雪球、英为财情（investing.com）和彭博数据源需要模拟浏览器的 TLS 指纹才能访问，`curl_cffi` 已作为依赖自动安装。
 
 若想要尝试最新版，
 

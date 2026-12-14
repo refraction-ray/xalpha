@@ -56,6 +56,7 @@ from xalpha.cons import (
     _float,
     last_onday,
     xalpha_home,
+    cffi_requests,
 )
 from xalpha.provider import data_source
 from xalpha.exceptions import DataPossiblyWrong, ParserFailure, HttpStatusError
@@ -153,8 +154,20 @@ def get_token(source="xq"):
     if source in tokens:
         return tokens[source]
     if source in ["xq", "xueqiu"]:
-        r = rget("https://xueqiu.com/hq", headers={"user-agent": "Mozilla"})
-        return {"xq_a_token": r.cookies["xq_a_token"], "u": r.cookies["u"]}
+        # 雪球首页现由腾讯 EdgeOne 按 TLS 指纹做机器人验证，普通 requests 只会拿到
+        # “Security Verification” 验证页（无 cookie），故用浏览器指纹的 bget
+        if cffi_requests is None:
+            raise ParserFailure(
+                "Xueqiu now verifies browser TLS fingerprints, curl_cffi is required: "
+                "pip install curl_cffi"
+            )
+        r = bget("https://xueqiu.com/hq")
+        if "xq_a_token" not in r.cookies:
+            raise ParserFailure(
+                "Xueqiu homepage returns a verification page instead of quotes, "
+                "no xq_a_token in cookies, retry later or upgrade xalpha."
+            )
+        return {"xq_a_token": r.cookies["xq_a_token"], "u": r.cookies.get("u")}
     else:
         raise ValueError("`get_token` doesn't support %s source" % source)
 
@@ -1453,51 +1466,57 @@ def get_cninvesting_rt_fromapp(suburl):
 def get_rt_from_sina(code):
     if code.startswith("sina-"):
         code = code[5:]
-    if (
-        code.startswith("SH") or code.startswith("SZ") or code.startswith("HK")
-    ) and code[2:].isdigit():
-        tinycode = code[:2].lower() + code[2:]
-        if code.startswith("HK"):  # 港股额外要求实时
-            tinycode = "rt_" + tinycode
-    elif code.startswith("fx_s"):
-        tinycode = code
-    else:  # 美股
-        tinycode = "gb_"
-        if code.startswith("."):
-            code = code[1:]
-        tinycode += code.lower()
+    if code.isdigit() and len(code) == 5:  # 港股可省略 HK 前缀
+        code = "HK" + code
+    # 以 HK 开头的字母代码既可能是港股指数（HKHSI），也可能是美股（HKIT），先按港股指数取
+    hk = code.startswith("HK")
     headers = {"Referer": "https://finance.sina.com.cn"}
-    r = rget(
-        "https://hq.sinajs.cn/list={tinycode}".format(tinycode=tinycode),
-        headers=headers,
-    )
-    l = r.text.split("=")[1].split(",")
+    while True:
+        if (code.startswith("SH") or code.startswith("SZ")) and code[2:].isdigit():
+            tinycode = code.lower()
+        elif hk:  # 港股和港股指数，均要求 rt_ 前缀方为实时
+            tinycode = "rt_hk" + code[2:]  # 指数代码大小写敏感，如 rt_hkHSI
+        elif code.startswith("fx_s"):
+            tinycode = code
+        else:  # 美股
+            tinycode = "gb_" + code.lstrip(".").lower()
+        r = rget(
+            "https://hq.sinajs.cn/list={tinycode}".format(tinycode=tinycode),
+            headers=headers,
+        )
+        l = r.text.split("=")[1].strip(";\n\r ").strip('"').split(",")
+        if l != [""]:
+            break
+        if hk and not code[2:].isdigit():
+            hk = False  # 港股指数取不到，改按美股重试
+            continue
+        raise ParserFailure("no quote from sina for %s" % code)
     d = {}
-    d["name"] = l[0].strip('"')
-    if (
-        code.startswith("SH") or code.startswith("SZ") or code.startswith("HK")
-    ) and code[2:].isdigit():
+    if hk:
+        d["name"] = l[1]  # l[0] 为英文股票代码占位
+    else:
+        d["name"] = l[0].strip('"')
+    if (code.startswith("SH") or code.startswith("SZ")) and code[2:].isdigit():
         # TODO: 20200819: API seems changed a bit, index shift?
         # or things may get zero when the market is closed?
-        if code.startswith("HK"):
-            d["current"] = float(l[9])  # 英文股票名称占位
-            d["currency"] = "HKD"
-            d["percent"] = round(float(l[8]), 2)
-            d["market"] = "HK"
-            d["time"] = l[17] + " " + l[18]
-            d["current_ext"] = None
-
-        else:  # A 股
-            d["current"] = float(l[3])
-            d["currency"] = "CNY"
-            d["percent"] = round((float(l[3]) / float(l[2]) - 1) * 100, 2)
-            d["market"] = "CN"
-            d["time"] = l[-4] + " " + l[-3]
-            for i in range(10, 19)[::2]:
-                d["buy" + str(int((i - 8) / 2))] = (l[i + 1], l[i])
-            for i in range(20, 29)[::2]:
-                d["sell" + str(int((i - 18) / 2))] = (l[i + 1], l[i])
-            d["current_ext"] = None
+        d["current"] = float(l[3])
+        d["currency"] = "CNY"
+        d["percent"] = round((float(l[3]) / float(l[2]) - 1) * 100, 2)
+        d["market"] = "CN"
+        d["time"] = l[30] + " " + l[31]  # 部分指数尾部字段数不同，不用负数索引
+        for i in range(10, 19)[::2]:
+            d["buy" + str(int((i - 8) / 2))] = (l[i + 1], l[i])
+        for i in range(20, 29)[::2]:
+            d["sell" + str(int((i - 18) / 2))] = (l[i + 1], l[i])
+        d["current_ext"] = None
+    elif hk:
+        # 港股与港股指数，l[6] 为最新价，l[8] 为涨跌幅；恒生等指数的 l[9] 恒为零
+        d["current"] = float(l[6])
+        d["currency"] = "HKD"
+        d["percent"] = round(float(l[8]), 2)
+        d["market"] = "HK"
+        d["time"] = (l[17] + " " + l[18]).replace("/", "-")
+        d["current_ext"] = None
     elif code.startswith("fx_s"):  # 外汇
         # 'var hq_str_fx_sinrcny="12:43:37,0.085000,0.086000,0.085400,4,0.085400,0.085400,0.085000,0.085000,
         # 印度卢比兑人民币即期汇率,-0.470000,-0.000400,0.004684,OTC Data Services Editorial Team Calculated Cross Rates.
@@ -1514,6 +1533,57 @@ def get_rt_from_sina(code):
         d["market"] = "US"
         d["time"] = l[3]
     return d
+
+
+def get_rt_from_tencent(code):
+    """
+    腾讯行情实时数据，覆盖 A 股、港股、美股及其指数，无需 token 和 referer。
+
+    :param code: str. 规则同 :func:`get_rt`，如 SH000001, HK00700, HKHSI, .INX, AAPL，也可加 ``qt-`` 前缀。
+    :return: Dict[str, Any].
+    """
+    if code.startswith("qt-"):
+        code = code[3:]
+    if code.isdigit() and len(code) == 5:  # 港股可省略 HK 前缀
+        code = "HK" + code
+    if (code.startswith("SH") or code.startswith("SZ")) and code[2:].isdigit():
+        tinycode, market, currency = code.lower(), "CN", "CNY"
+    elif code.startswith("HK"):  # 港股与港股指数，如 hk00700, hkHSI
+        tinycode, market, currency = "hk" + code[2:], "HK", "HKD"
+    elif code.startswith("."):  # 美股指数，如 us.INX
+        tinycode, market, currency = "us" + code, "US", "USD"
+    else:  # 美股个股
+        tinycode, market, currency = "us" + code, "US", "USD"
+    r = rget("https://qt.gtimg.cn/q={tinycode}".format(tinycode=tinycode))
+    l = (
+        r.content.decode("gbk", errors="replace")
+        .split("=")[-1]
+        .strip('";\n ')
+        .split("~")
+    )
+    if len(l) < 35 or not l[3]:
+        raise ParserFailure("no quote from tencent for %s" % code)
+    timestr = l[30]
+    if len(timestr) == 14 and timestr.isdigit():  # A 股为 20261214142745
+        timestr = "%s-%s-%s %s:%s:%s" % (
+            timestr[:4],
+            timestr[4:6],
+            timestr[6:8],
+            timestr[8:10],
+            timestr[10:12],
+            timestr[12:],
+        )
+    else:  # 港股、美股为 2026/12/14 14:27:09 或 2026-12-11 17:15:59
+        timestr = timestr.replace("/", "-")
+    return {
+        "name": l[1],
+        "current": _float(l[3]),
+        "percent": _float(l[32]),
+        "current_ext": None,
+        "currency": currency,
+        "market": market,
+        "time": timestr,
+    }
 
 
 # FT 已改名的代码，旧代码 -> 新代码
@@ -1801,6 +1871,39 @@ def get_fund_type(code):
         return "其他"
 
 
+# 实时行情数据源解析失败的常见异常，用于不同数据源之间兜底
+rt_failure_errors = (
+    IndexError,
+    ValueError,
+    AttributeError,
+    TypeError,
+    KeyError,
+    ParserFailure,
+    HttpStatusError,
+)
+
+
+def _rt_from_sources(code, sources):
+    """
+    按顺序尝试多条实时行情源，全部失败时抛出最后一条源的原始异常。
+
+    :param code: str. 行情代码。
+    :param sources: List[Tuple[str, Callable]]. (名字, 取数函数) 的有序列表。
+    :return: Dict[str, Any].
+    """
+    last_error = None
+    for name, func in sources:
+        try:
+            return func(code)
+        except rt_failure_errors as e:
+            logger.warning(
+                "Fails to fetch %s from %s due to %s, now trying backup source"
+                % (code, name, e)
+            )
+            last_error = e
+    raise last_error
+
+
 def get_rt(
     code, _from=None, double_check=False, double_check_threhold=0.005, handler=True
 ):
@@ -1808,8 +1911,9 @@ def get_rt(
     universal fetcher for realtime price of literally everything.
 
     :param code: str. 规则同 :func:`get_daily`. 需要注意场外基金和外汇中间价是不支持实时行情的，因为其每日只有一个报价。对于 investing 的数据源，只支持网址格式代码。
-    :param _from: Optional[str]. can be one of "xueqiu", "investing". Only used for debug to
+    :param _from: Optional[str]. can be one of "xueqiu", "sina", "tencent", "investing". Only used for debug to
         enfore data source. For common use, _from can be chosed automatically based on code in the run time.
+        雪球、新浪、腾讯三者互为备份，指定的源失败时会自动尝试其余源。
     :param double_check: Optional[bool], default False. 如果设为 True，只适用于 A 股，美股，港股实时行情，会通过至少两个不同的数据源交叉验证，确保正确。
             适用于需要自动交易等情形，防止实时数据异常。
     :param handler: bool. Default True. 若为 False，则 handler 钩子失效，用于钩子函数中的嵌套。
@@ -1857,31 +1961,32 @@ def get_rt(
             raise DataPossiblyWrong("realtime data unmatch for %s" % code)
         return r2
     elif _from in ["xueqiu", "xq", "snowball"]:
-        try:
-            return get_xueqiu_rt(code)
-        except (
-            IndexError,
-            ValueError,
-            AttributeError,
-            TypeError,
-        ) as e:  # 默认雪球实时引入备份机制
-            logging.warning(
-                "Fails due to %s, now trying backup data source from sina" % e.args[0]
-            )
-            return get_rt_from_sina(code)
+        return _rt_from_sources(
+            code,
+            [
+                ("xueqiu", get_xueqiu_rt),
+                ("sina", get_rt_from_sina),
+                ("tencent", get_rt_from_tencent),
+            ],
+        )
     elif _from in ["sina", "sn", "xinlang"]:
-        try:
-            return get_rt_from_sina(code)
-        except (
-            IndexError,
-            ValueError,
-            AttributeError,
-            TypeError,
-        ) as e:  # 默认雪球实时引入备份机制
-            logging.warning(
-                "Fails due to %s, now trying backup data source from xueqiu" % e.args[0]
-            )
-            return get_xueqiu_rt(code)
+        return _rt_from_sources(
+            code,
+            [
+                ("sina", get_rt_from_sina),
+                ("tencent", get_rt_from_tencent),
+                ("xueqiu", get_xueqiu_rt),
+            ],
+        )
+    elif _from in ["tencent", "qt"]:
+        return _rt_from_sources(
+            code,
+            [
+                ("tencent", get_rt_from_tencent),
+                ("sina", get_rt_from_sina),
+                ("xueqiu", get_xueqiu_rt),
+            ],
+        )
     elif _from in ["ttjj"]:
         return get_rt_from_ttjj(code)
     elif _from in ["FT", "ft", "FTI"]:

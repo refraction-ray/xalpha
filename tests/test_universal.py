@@ -131,6 +131,15 @@ def test_get_sina_rt():
     )  # 港股 sina 实时数据延迟, 代码前需加 rt_ 方可获取实时
     xa.get_rt("SH600000", double_check=True)
     xa.get_rt("sina-fx_susdcny")
+    assert xa.get_rt("HKHSI", _from="sina")["currency"] == "HKD"
+    assert xa.get_rt("SZ399006", _from="sina")["time"].startswith("202")
+
+
+def test_get_tencent_rt():
+    assert xa.get_rt("SH000001", _from="tencent")["currency"] == "CNY"
+    assert xa.get_rt("HKHSI", _from="tencent")["currency"] == "HKD"
+    assert xa.get_rt("AAPL", _from="tencent")["currency"] == "USD"
+    assert xa.get_rt("qt-.INX")["currency"] == "USD"
 
 
 @pytest.mark.local

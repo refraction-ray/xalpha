@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 修复雪球数据源：雪球首页改用腾讯 EdgeOne 按 TLS 指纹验证机器人，普通请求只能拿到验证页、取不到 `xq_a_token`，导致雪球实时与日线全部失败；`get_token` 改用 `curl_cffi` 浏览器指纹，并将 `curl_cffi` 从可选依赖提为必需依赖（雪球、英为、彭博都依赖它）
+
+- `get_rt` 新增腾讯行情数据源（`qt.gtimg.cn`，覆盖 A 股、港股、美股及指数，无需 token），雪球、新浪、腾讯三者按顺序自动兜底；修复新浪港股指数（如 `HKHSI`）无法获取、以及部分 A 股指数时间字段错位的问题
+
 - 修复天天基金 `f10/F10DataApi.aspx` 页面下线导致 `fundinfo` 和 `mfundinfo` 增量更新失败的问题，改用 `api.fund.eastmoney.com/f10/lsjz` 接口
 
 - 修复天天基金 `pingzhongdata` 的 `unitMoney` 不再包含分红拆分数值导致 `fundinfo` 初始化失败的问题，改由 lsjz 接口按日查询分红拆分数值
@@ -10,7 +14,7 @@
 
 - 更新 2027 A 股交易日历
 
-- 修复英为财情数据源：网页与 app 接口被 Cloudflare 按 TLS 指纹拦截（403），新增可选依赖 `curl_cffi`（`pip install "xalpha[browser]"`）模拟浏览器指纹访问；日线改用 `api.investing.com` JSON 接口，实时改为解析页面内嵌数据（被限流时回退 app 接口），小时线改用新图表接口，`get_investing_id` 优先查随包的对照表，新查到的 id 存入用户目录 `~/.xalpha`（可用环境变量 `XALPHA_HOME` 指定）避免重复请求被限流
+- 修复英为财情数据源：网页与 app 接口被 Cloudflare 按 TLS 指纹拦截（403），改用 `curl_cffi` 模拟浏览器指纹访问；日线改用 `api.investing.com` JSON 接口，实时改为解析页面内嵌数据（被限流时回退 app 接口），小时线改用新图表接口，`get_investing_id` 优先查随包的对照表，新查到的 id 存入用户目录 `~/.xalpha`（可用环境变量 `XALPHA_HOME` 指定）避免重复请求被限流
 
 - `xa.set_backend(backend="csv")` 不指定 `path` 时默认缓存到 `~/.xalpha/cache`
 

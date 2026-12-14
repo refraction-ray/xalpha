@@ -75,7 +75,7 @@ $ make html
 pip install xalpha
 ```
 
-The investing.com and Bloomberg data sources require a browser TLS fingerprint, install `curl_cffi` as well via `pip install "xalpha[browser]"`.
+The Xueqiu, investing.com and Bloomberg data sources require a browser TLS fingerprint, so `curl_cffi` is installed as a dependency automatically.
 
 Currently only supports Python 3.
 
