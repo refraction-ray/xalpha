@@ -1,4 +1,4 @@
-__version__ = "0.12.4"
+__version__ = "0.13.0"
 __author__ = "refraction-ray"
 __name__ = "xalpha"
 

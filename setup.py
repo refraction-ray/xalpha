@@ -16,7 +16,7 @@ for f in excludes:
 
 setuptools.setup(
     name="xalpha",
-    version="0.12.4",
+    version="0.13.0",
     author="refraction-ray",
     author_email="znfesnpbh@gmail.com",
     description="all about fund investment",
