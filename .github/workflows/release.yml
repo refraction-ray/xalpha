@@ -1,0 +1,33 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    name: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: check version matches tag
+        run: |
+          VERSION=$(grep "__version__" xalpha/__init__.py | sed -E 's/__version__ = "([^"]+)"/\1/')
+          SETUP_VERSION=$(grep -E '^\s+version="' setup.py | sed -E 's/.*version="([^"]+)".*/\1/')
+          echo "Package version: $VERSION, setup.py: $SETUP_VERSION, tag: $GITHUB_REF_NAME"
+          test "v$VERSION" = "$GITHUB_REF_NAME"
+          test "$SETUP_VERSION" = "$VERSION"
+      - name: setup build
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - name: upload to pypi
+        uses: pypa/gh-action-pypi-publish@release/v1
